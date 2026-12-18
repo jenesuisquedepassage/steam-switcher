@@ -11,7 +11,7 @@ namespace SteamSwitcher
     class BaseDialog : Form
     {
         protected readonly FlowLayoutPanel Body;
-        Sakura petals;
+        Particules petals;
 
         public BaseDialog(string title)
         {
@@ -36,12 +36,9 @@ namespace SteamSwitcher
             var r = new Rectangle(0, 0, Math.Max(1, ClientSize.Width), Ui.S(200));
             using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(r, Ui.GradTop, Ui.Bg, 90f))
                 e.Graphics.FillRectangle(b, r);
-            if (Weeb.On)
-            {
-                // Quelques pétales posés en haut de la fenêtre
-                if (petals == null) { petals = new Sakura(12); petals.Step(new Size(Math.Max(1, ClientSize.Width), Ui.S(160))); }
-                petals.Draw(e.Graphics);
-            }
+            // Effet du thème (pétales, neige…) posé en haut de la fenêtre, immobile
+            if (petals == null) { petals = Particules.Pour(12); if (petals != null) petals.Step(new Size(Math.Max(1, ClientSize.Width), Ui.S(160))); }
+            if (petals != null) petals.Draw(e.Graphics);
         }
 
         protected Label Add(string text, float size, bool bold, Color c)
@@ -292,7 +289,7 @@ namespace SteamSwitcher
         readonly SteamField login, email, note;
         readonly SecretBox pass, emailPass, orderPass;
         readonly SteamField orderUrl, orderEmail;
-        readonly CheckBox principal;
+        readonly CheckBox principal, offline;
         readonly List<object[]> found = new List<object[]>();
         int loadToken;
         readonly Account editing;
@@ -358,6 +355,10 @@ namespace SteamSwitcher
                 principal.Text = "Compte principal (jamais retiré de Steam)";
                 principal.AutoSize = true; principal.ForeColor = Ui.Text; principal.Margin = new Padding(Ui.S(4), Ui.S(8), 0, 0);
                 left.Controls.Add(principal);
+                offline = new SteamCheck("");
+                offline.Text = "Me mettre hors ligne pour mes amis (invisible) sur ce compte";
+                offline.AutoSize = true; offline.ForeColor = Ui.Text; offline.Margin = new Padding(Ui.S(4), Ui.S(6), 0, 0);
+                left.Controls.Add(offline);
 
                 right.Controls.Add(Ui.Lbl("STEAM GUARD (SITE)", 12f, true, Ui.Text));
                 Label hint = Ui.Lbl("Optionnel. Le site où tu récupères le code Steam Guard : la connexion l'affichera avec les boutons SITE, EMAIL, MDP.", 8.5f, false, Ui.Dim);
@@ -379,7 +380,7 @@ namespace SteamSwitcher
                 if (acc != null)
                 {
                     login.Text = acc.Login; pass.Value = acc.Password; email.Text = acc.Email;
-                    emailPass.Value = acc.EmailPassword; note.Text = acc.Note; principal.Checked = acc.Principal;
+                    emailPass.Value = acc.EmailPassword; note.Text = acc.Note; principal.Checked = acc.Principal; offline.Checked = acc.Offline;
                     orderUrl.Text = acc.OrderUrl ?? ""; orderEmail.Text = acc.OrderEmail ?? ""; orderPass.Value = acc.OrderPassword;
                 }
                 Add("Le mot de passe est chiffré dans le coffre, jamais écrit en clair.", 8.5f, false, Ui.Dim);
@@ -543,6 +544,7 @@ namespace SteamSwitcher
                 a.OrderEmail = orderEmail.Text.Trim();
                 a.OrderPassword = orderPass.Value;
                 a.Principal = principal.Checked;
+                a.Offline = offline.Checked;
                 ResultAccount = a;
             }
             DialogResult = DialogResult.OK;
@@ -563,14 +565,17 @@ namespace SteamSwitcher
             var type = new SteamCheck("");
             type.Text = "Taper identifiant et mot de passe dans la fenêtre de Steam";
             type.Checked = app.Data.AutoType;
-            var weeb = new SteamCheck("");
-            weeb.Text = "Thème weeb ✿ (violet, rose sakura, pétales qui tombent)";
-            weeb.Checked = Weeb.On;
-            foreach (CheckBox c in new[] { auto, type, weeb }) { c.AutoSize = true; c.ForeColor = Ui.Text; c.Margin = new Padding(Ui.S(4), Ui.S(6), 0, 0); Body.Controls.Add(c); }
-            weeb.CheckedChanged += delegate
+            foreach (CheckBox c in new[] { auto, type }) { c.AutoSize = true; c.ForeColor = Ui.Text; c.Margin = new Padding(Ui.S(4), Ui.S(6), 0, 0); Body.Controls.Add(c); }
+
+            Label th = Add("THÈME", 8.5f, true, Ui.Accent);
+            th.Margin = new Padding(Ui.S(4), Ui.S(14), 0, Ui.S(4));
+            var picker = new ThemePicker();
+            picker.Margin = new Padding(Ui.S(4), 0, 0, Ui.S(8));
+            Body.Controls.Add(picker);
+            picker.Picked += delegate(string id)
             {
-                Weeb.Save(weeb.Checked);
-                if (MessageBox.Show(this, "Le thème change au prochain lancement. Relancer l'appli maintenant ?", Text, MessageBoxButtons.YesNo) == DialogResult.Yes)
+                Themes.Save(id);
+                if (MessageBox.Show(this, "Thème « " + Themes.Find(id).Nom + " » choisi. Il s'applique au prochain lancement : relancer l'appli maintenant ?", Text, MessageBoxButtons.YesNo) == DialogResult.Yes)
                 {
                     try { Process.Start(Application.ExecutablePath, "--attendre"); } catch { return; }
                     Application.Exit();

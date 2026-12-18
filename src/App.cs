@@ -34,6 +34,7 @@ namespace SteamSwitcher
         public string OrderPassword { get; set; }
         public bool HasOrder() { return !string.IsNullOrEmpty(OrderUrl) || !string.IsNullOrEmpty(OrderEmail) || !string.IsNullOrEmpty(OrderPassword); }
         public bool Principal { get; set; }
+        public bool Offline { get; set; }   // se mettre invisible pour les amis à la connexion de ce compte
         public long Added { get; set; }
         public List<GameEntry> Games { get; set; }
     }
@@ -42,6 +43,7 @@ namespace SteamSwitcher
     {
         public int Version { get; set; }
         public bool AutoType { get; set; }
+        public bool Offline { get; set; }      // ancien réglage global (plus utilisé : c'est par compte)
         public List<Account> Accounts { get; set; }
         // Dates en ticks UTC (0 = jamais)
         public long Created { get; set; }

@@ -25,10 +25,10 @@ namespace SteamSwitcher
             Dock = DockStyle.Top;
             Height = Ui.S(64);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            if (Weeb.On)
+            // Effet du thème (pétales, neige, bulles…) qui traverse la barre
+            sakura = Particules.Pour(18);
+            if (sakura != null)
             {
-                // Pétales de sakura qui traversent la barre
-                sakura = new Sakura(18);
                 petalTimer = new System.Windows.Forms.Timer();
                 petalTimer.Interval = 40;
                 petalTimer.Tick += delegate { if (Visible && Width > 0) { sakura.Step(Size); Invalidate(); } };
@@ -36,7 +36,7 @@ namespace SteamSwitcher
             }
         }
 
-        Sakura sakura;
+        Particules sakura;
         static string AppName { get { return Weeb.T("Steam Switcher", "Steam Switcher ✿"); } }
         System.Windows.Forms.Timer petalTimer;
         protected override void Dispose(bool disposing) { if (disposing && petalTimer != null) petalTimer.Dispose(); base.Dispose(disposing); }
@@ -681,7 +681,7 @@ namespace SteamSwitcher
             Application.SetCompatibleTextRenderingDefault(false);
             System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12 | (System.Net.SecurityProtocolType)12288;
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Ui.K = g.DpiX / 96f;
-            Weeb.Load();
+            Themes.Load();
 
             if (args.Length > 0 && args[0] == "--diagnostic")
             {

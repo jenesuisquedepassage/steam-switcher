@@ -69,6 +69,19 @@ namespace SteamSwitcher
             }
         }
 
+        // Tape seulement tant que la fenêtre h est devant : si l'utilisateur passe sur une autre
+        // fenêtre (Discord, navigateur…), on s'arrête aussitôt pour ne rien taper chez elle.
+        public static bool TypeInto(IntPtr h, string s)
+        {
+            foreach (char c in s)
+            {
+                if (GetForegroundWindow() != h) return false;
+                Send(new List<INPUT> { Key(0, c, UNICODE), Key(0, c, UNICODE | KEYUP) });
+                Thread.Sleep(12);
+            }
+            return GetForegroundWindow() == h;
+        }
+
         public static void Click(int x, int y)
         {
             POINT old; GetCursorPos(out old);
@@ -128,7 +141,8 @@ namespace SteamSwitcher
     // Ce qu'on trouve dans une fenêtre de connexion Steam (via UI Automation).
     class LoginScreen
     {
-        public AutomationElement User, Pass, AddAccount;
+        public AutomationElement User, Pass, AddAccount, SignIn;
+        static readonly string[] SignInNames = { "se connecter", "connexion", "sign in", "log in", "login" };
         public bool Error, Guard;
         static readonly string[] ErrorWords = { "vérifier votre nom de compte", "check your account name", "mot de passe incorrect", "incorrect password", "trop de tentatives", "too many" };
         static readonly string[] GuardWords = { "steam guard", "code envoyé", "code sent", "saisissez le code", "enter the code", "approuver", "approve" };
@@ -167,6 +181,8 @@ namespace SteamSwitcher
                     {
                         string name = (e.Current.Name ?? "").Trim().ToLowerInvariant();
                         if (ls.AddAccount == null) foreach (string a in AddNames) if (name == a) ls.AddAccount = e;
+                        if (ls.Pass != null && ls.SignIn == null && ct == ControlType.Button)
+                            foreach (string a in SignInNames) if (name == a) ls.SignIn = e;
                         foreach (string w in ErrorWords) if (name.Contains(w)) ls.Error = true;
                         foreach (string w in GuardWords) if (name.Contains(w)) ls.Guard = true;
                     }
@@ -249,15 +265,54 @@ namespace SteamSwitcher
             return null;
         }
 
-        // Tape l'identifiant puis le mot de passe.
+        static bool SetValue(AutomationElement e, string value)
+        {
+            try
+            {
+                object p;
+                if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return false;
+                ((ValuePattern)p).SetValue(value);
+                return true;
+            }
+            catch (Exception ex) { App.Log("Saisie discrète : " + ex.GetType().Name); return false; }
+        }
+
+        static bool Invoke(AutomationElement e)
+        {
+            try
+            {
+                object p;
+                if (!e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) return false;
+                ((InvokePattern)p).Invoke();
+                return true;
+            }
+            catch (Exception ex) { App.Log("Clic discret : " + ex.GetType().Name); return false; }
+        }
+
+        // Saisie discrète : remplit les champs et clique « Se connecter » par l'accessibilité de Windows,
+        // sans toucher à la souris ni au clavier, et sans mettre Steam au premier plan.
+        public bool FillSilent(string login, string password)
+        {
+            if (User == null || Pass == null || SignIn == null) { App.Log("Saisie discrète : champ ou bouton introuvable."); return false; }
+            if (!SetValue(User, login)) return false;
+            Thread.Sleep(150);
+            if (ValueOf(User) != login) { App.Log("Saisie discrète : l'identifiant n'a pas pris."); return false; }
+            if (!SetValue(Pass, password)) { SetValue(User, ""); return false; }
+            Thread.Sleep(200);
+            if (!Invoke(SignIn)) { SetValue(Pass, ""); return false; }
+            return true;
+        }
+
+        // Saisie au clavier (secours) : identifiant puis mot de passe.
         // Chromium ne dit pas quel champ a le focus : on relit le champ identifiant (pas secret) pour vérifier
         // que l'identifiant y est bien arrivé, puis qu'il n'a pas bougé après la frappe du mot de passe.
+        // La frappe s'arrête dès que Steam n'est plus devant.
         public bool Fill(IntPtr h, string login, string password)
         {
             if (User == null) { App.Log("Saisie : champ identifiant introuvable."); return false; }
             if (!ClickField(h, User)) return false;
             Win.Combo(Win.VK_CONTROL, 0x41);
-            Win.Type(login);
+            if (!Win.TypeInto(h, login)) { App.Log("Saisie : Steam n'est plus devant, arrêt."); return false; }
             Thread.Sleep(250);
             string v = ValueOf(User);
             if (v != login) { App.Log("Saisie : l'identifiant n'est pas arrivé dans le bon champ (" + (v == null ? "illisible" : "différent") + ")."); return false; }
@@ -265,13 +320,13 @@ namespace SteamSwitcher
             if (!ClickField(h, Pass)) return false;
             if (ValueOf(User) != login) return false;
             Win.Combo(Win.VK_CONTROL, 0x41);
-            Win.Type(password);
+            bool ok = Win.TypeInto(h, password);
             Thread.Sleep(250);
-            if (ValueOf(User) != login || Win.GetForegroundWindow() != h)
+            if (!ok || ValueOf(User) != login || Win.GetForegroundWindow() != h)
             {
                 // Le mot de passe est peut-être parti ailleurs : on vide le champ identifiant par sécurité.
                 App.Log("Saisie : vérification ratée après le mot de passe, champ identifiant vidé.");
-                if (ClickField(h, User)) { Win.Combo(Win.VK_CONTROL, 0x41); Win.Press(0x2E); }
+                if (Win.GetForegroundWindow() == h) { Win.Combo(Win.VK_CONTROL, 0x41); Win.Press(0x2E); }
                 return false;
             }
             Win.Press(Win.VK_RETURN);
@@ -280,10 +335,10 @@ namespace SteamSwitcher
 
         public void ClickAdd(IntPtr h)
         {
+            // D'abord sans toucher à rien ; la souris seulement en secours.
+            if (Invoke(AddAccount)) return;
             Win.Foreground(h);
             Thread.Sleep(200);
-            object p;
-            if (AddAccount.TryGetCurrentPattern(InvokePattern.Pattern, out p)) { ((InvokePattern)p).Invoke(); return; }
             System.Windows.Rect r = AddAccount.Current.BoundingRectangle;
             if (!r.IsEmpty) Win.Click((int)(r.X + r.Width / 2), (int)(r.Y + r.Height / 2));
         }
@@ -337,6 +392,19 @@ namespace SteamSwitcher
             }
         }
 
+        // Statut « invisible » (hors ligne pour les amis) par le lien de Steam. Envoyé 2 fois :
+        // juste après la connexion, la liste d'amis n'est pas toujours prête.
+        static void Invisible()
+        {
+            foreach (int wait in new[] { 6000, 20000 })
+            {
+                Thread.Sleep(wait);
+                if (!Steam.Running()) return;
+                try { Process.Start("steam://friends/status/invisible"); App.Log("Statut : invisible demandé."); }
+                catch (Exception ex) { App.Log("Statut invisible : " + ex.Message); }
+            }
+        }
+
         void Wait(bool remembered)
         {
             var sw = Stopwatch.StartNew();
@@ -347,7 +415,12 @@ namespace SteamSwitcher
             {
                 Thread.Sleep(700);
                 int au = Steam.ActiveUser();
-                if (au != 0 && Steam.Running()) { ui.Success(Steam.SteamId64(au)); return; }
+                if (au != 0 && Steam.Running())
+                {
+                    ui.Success(Steam.SteamId64(au));
+                    if (target.Offline) Invisible();
+                    return;
+                }
                 if (sw.Elapsed.TotalSeconds > 90 && !Steam.Running()) { ui.Fail("Steam s'est fermé."); return; }
                 if (typed)
                 {
@@ -375,7 +448,12 @@ namespace SteamSwitcher
                         }
                         ui.Status("Saisie de l'identifiant et du mot de passe…");
                         Thread.Sleep(600);
-                        if (ls.Fill(h, target.Login, target.Password))
+                        if (ls.FillSilent(target.Login, target.Password))
+                        {
+                            App.Log("Saisie discrète OK pour " + target.Login);
+                            ui.Status("Identifiants envoyés (tu peux faire autre chose). Si Steam demande un code Steam Guard, entre-le dans Steam.");
+                        }
+                        else if (ls.Fill(h, target.Login, target.Password))
                         {
                             App.Log("Saisie auto OK pour " + target.Login);
                             ui.Status("Identifiants envoyés. Si Steam demande un code Steam Guard, entre-le dans Steam.");
