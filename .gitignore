@@ -1,0 +1,5 @@
+bin/
+*.ssv
+*.dpapi
+
+lien-logo.txt
