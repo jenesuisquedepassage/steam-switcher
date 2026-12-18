@@ -14,7 +14,7 @@ namespace SteamSwitcher
         [STAThread]
         static void Main(string[] args)
         {
-            if (args.Length > 0 && args[0] == "apercu") { if (args.Length > 2 && args[2] == "weeb") Weeb.ForceOn(); Apercu(args[1]); return; }
+            if (args.Length > 0 && args[0] == "apercu") { if (args.Length > 2) Themes.Use(args[2]); Apercu(args[1]); return; }
             if (args.Length > 0 && args[0] == "steam") { VraiSteam(args[1], int.Parse(args[2])); return; }
             // 0. Vecteurs de test officiels (on compare avec des résultats publiés, pas avec nous-mêmes)
             byte[] tag0 = new byte[16];
@@ -208,6 +208,8 @@ namespace SteamSwitcher
             Capture(u1, Path.Combine(dossier, "deverrouillage.png")); u1.Close();
             var u2 = new UnlockForm(null); u2.Show(); Pump(600);
             Capture(u2, Path.Combine(dossier, "creation.png")); u2.Close();
+            var of = new OptionsForm(a); of.Show(); Pump(600);
+            Capture(of, Path.Combine(dossier, "options.png")); of.Close();
         }
 
         // Changement réel vers un compte (principal ou faux compte sans mot de passe), avec relevé des fenêtres de Steam.
