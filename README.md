@@ -22,8 +22,12 @@ L'exe des Releases est compilé tel quel à partir de ce code (`build.ps1`). Tu 
 ## Ce qu'elle fait
 
 - **Clic sur un jeu** : Steam est fermé, le compte du jeu est préparé, Steam est relancé et l'identifiant
-  et le mot de passe sont tapés pour toi. Une petite fenêtre en haut à droite suit la connexion
+  et le mot de passe sont remplis pour toi. Une petite fenêtre en haut à droite suit la connexion
   (déplaçable, elle se ferme toute seule une fois connecté).
+- **Sans toucher à la souris** : les champs de Steam sont remplis et « Se connecter » est cliqué par l'accessibilité
+  de Windows, sans prendre ni la souris ni le clavier : tu peux aller sur Discord ou le web pendant la connexion.
+  Si Steam refuse, l'appli tape au clavier, et s'arrête net dès que tu changes de fenêtre.
+- **Hors ligne par compte** : une case dans la fiche du compte te met en invisible pour tes amis juste après la connexion.
 - **Steam Guard** : pour chaque compte tu peux noter le site où récupérer le code (lien, e-mail, mot de passe) ;
   quand Steam demande le code, les boutons SITE / EMAIL / MDP apparaissent pour tout copier.
 - **Comptes jetables** : retirés de Steam quand tu changes de compte, mais gardés dans l'appli.
@@ -33,7 +37,8 @@ L'exe des Releases est compilé tel quel à partir de ce code (`build.ps1`). Tu 
 - **Ajouter un compte** : cherche le jeu sur le Steam Store, choisis le visuel, puis identifiant, mot de passe,
   e-mail facultatif et la partie Steam Guard.
 - **Sauvegarde** : export / import d'un seul fichier chiffré, avec un rappel une fois par mois.
-- **Thème weeb** (Options) : violet, rose sakura, pétales qui tombent.
+- **7 thèmes** (Options → Thème) : Steam, Weeb (pétales de sakura), Minuit, Hiver (neige), Océan (bulles),
+  Forêt (lucioles), Lave (braises).
 
 ## Où sont les fichiers
 
