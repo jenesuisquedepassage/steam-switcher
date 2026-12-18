@@ -8,6 +8,17 @@ comme une bibliothèque de jeux, avec leur jaquette.
 - **Coffre chiffré** (AES-256-GCM) : tes mots de passe ne quittent jamais ton PC, il n'y a aucun serveur.
 - Code ouvert, licence MIT.
 
+## Installation
+
+1. **Télécharge [SteamSwitcher.exe](https://github.com/jenesuisquedepassage/steam-switcher/releases/latest/download/SteamSwitcher.exe)**
+   (ou va dans [Releases](https://github.com/jenesuisquedepassage/steam-switcher/releases/latest), section *Assets* en bas de la page).
+2. Range-le où tu veux (par exemple `Documents\SteamSwitcher\`) et double-clique dessus. Rien d'autre à installer.
+3. Si le navigateur dit que le fichier est « rarement téléchargé » : ouvre les téléchargements (**Ctrl+J**) et choisis **Conserver**.
+4. Si Windows affiche l'écran bleu « Windows a protégé votre ordinateur » : clique sur **Informations complémentaires**
+   puis **Exécuter quand même**. C'est normal : l'exe n'est pas encore signé numériquement.
+
+L'exe des Releases est compilé tel quel à partir de ce code (`build.ps1`). Tu peux aussi le compiler toi-même (voir « Compiler » plus bas).
+
 ## Ce qu'elle fait
 
 - **Clic sur un jeu** : Steam est fermé, le compte du jeu est préparé, Steam est relancé et l'identifiant
