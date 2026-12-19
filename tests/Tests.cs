@@ -208,6 +208,10 @@ namespace SteamSwitcher
             Capture(u1, Path.Combine(dossier, "deverrouillage.png")); u1.Close();
             var u2 = new UnlockForm(null); u2.Show(); Pump(600);
             Capture(u2, Path.Combine(dossier, "creation.png")); u2.Close();
+            Ok(Updates.IsNewer("1.10.0", "1.9.2") && !Updates.IsNewer("1.2.0", "1.2.0") && !Updates.IsNewer("1.1.0", "1.2.0"), "comparaison des versions");
+            var stF = (StatusStrip2)m.GetType().GetField("status", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(m);
+            stF.NewVersion = "1.3.0"; stF.Invalidate(); Pump(300);
+            Capture(m, Path.Combine(dossier, "version.png"));
             var of = new OptionsForm(a); of.Show(); Pump(600);
             Capture(of, Path.Combine(dossier, "options.png")); of.Close();
         }
