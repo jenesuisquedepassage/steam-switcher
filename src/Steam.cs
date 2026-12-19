@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -95,6 +95,33 @@ namespace SteamSwitcher
             return (76561197960265728UL + (uint)accountId).ToString();
         }
 
+        // Statut du chat au démarrage de Steam (0 = hors ligne, 1 = en ligne, 7 = invisible), écrit dans
+        // userdata\<id>\config\localconfig.vdf (clé FriendStoreLocalPrefs_<id>). Steam doit être fermé.
+        // Faux si le compte n'a pas encore ces réglages (jamais connecté sur ce PC).
+        // onlyIf >= 0 : ne change que si le statut actuel vaut onlyIf.
+        public static bool SetStartupStatus(string steamId64, int state, string backupDir, int onlyIf)
+        {
+            ulong id64;
+            if (!ulong.TryParse(steamId64, out id64) || id64 < 76561197960265728UL) return false;
+            string acc = (id64 - 76561197960265728UL).ToString();
+            string path = Path.Combine(Dir, "userdata", acc, "config", "localconfig.vdf");
+            if (!File.Exists(path)) return false;
+            string text = File.ReadAllText(path, Encoding.UTF8);
+            var re = new System.Text.RegularExpressions.Regex("(\"FriendStoreLocalPrefs_" + acc + "\"\\s+\"[^\\r\\n]*?\\\\\"ePersonaState\\\\\":)(\\d+)");
+            System.Text.RegularExpressions.Match m = re.Match(text);
+            if (!m.Success) return false;
+            if (onlyIf >= 0 && m.Groups[2].Value != onlyIf.ToString()) return false;
+            if (m.Groups[2].Value == state.ToString()) return onlyIf < 0;
+            if (backupDir != null)
+            {
+                Directory.CreateDirectory(backupDir);
+                File.Copy(path, Path.Combine(backupDir, "localconfig_" + acc + ".vdf"), true);
+            }
+            text = text.Substring(0, m.Groups[2].Index) + state + text.Substring(m.Groups[2].Index + m.Groups[2].Length);
+            File.WriteAllText(path, text, new UTF8Encoding(false));
+            return true;
+        }
+
         public static void Shutdown(Action<string> status)
         {
             if (!AnyLeft()) return;
@@ -104,7 +131,7 @@ namespace SteamSwitcher
                 try { Process.Start(Exe, "-shutdown"); } catch (Exception ex) { App.Log("steam -shutdown : " + ex.Message); }
             }
             var sw = Stopwatch.StartNew();
-            while (AnyLeft() && sw.Elapsed.TotalSeconds < 30) Thread.Sleep(500);
+            while (AnyLeft() && sw.Elapsed.TotalSeconds < 30) Thread.Sleep(150);
             if (AnyLeft())
             {
                 status("Steam ne se ferme pas, on le force…");
@@ -114,7 +141,7 @@ namespace SteamSwitcher
                 sw.Restart();
                 while (AnyLeft() && sw.Elapsed.TotalSeconds < 10) Thread.Sleep(300);
             }
-            Thread.Sleep(800);
+            Thread.Sleep(300);
         }
 
         public static string Crc32Hex(string s)
@@ -211,9 +238,11 @@ namespace SteamSwitcher
                 k.SetValue("ActiveUser", 0, RegistryValueKind.DWord);
         }
 
-        public static void Start()
+        // silent : Steam démarre dans la zone de notification, sans ouvrir sa fenêtre principale.
+        public static void Start(bool silent = false)
         {
             var psi = new ProcessStartInfo(Exe);
+            if (silent) psi.Arguments = "-silent";
             psi.WorkingDirectory = Dir;
             psi.UseShellExecute = true;
             Process.Start(psi);

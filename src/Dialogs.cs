@@ -356,7 +356,7 @@ namespace SteamSwitcher
                 principal.AutoSize = true; principal.ForeColor = Ui.Text; principal.Margin = new Padding(Ui.S(4), Ui.S(8), 0, 0);
                 left.Controls.Add(principal);
                 offline = new SteamCheck("");
-                offline.Text = "Me mettre hors ligne pour mes amis (invisible) sur ce compte";
+                offline.Text = "Me mettre hors ligne (déconnecté du chat et des amis) sur ce compte";
                 offline.AutoSize = true; offline.ForeColor = Ui.Text; offline.Margin = new Padding(Ui.S(4), Ui.S(6), 0, 0);
                 left.Controls.Add(offline);
 

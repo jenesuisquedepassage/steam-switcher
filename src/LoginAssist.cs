@@ -25,6 +25,23 @@ namespace SteamSwitcher
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public int cbSize; public uint dwTime; }
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO l);
+
+        // Millisecondes depuis la dernière action de l'utilisateur (souris ou clavier).
+        public static int IdleMs()
+        {
+            var l = new LASTINPUTINFO(); l.cbSize = Marshal.SizeOf(typeof(LASTINPUTINFO));
+            if (!GetLastInputInfo(ref l)) return int.MaxValue;
+            return (int)unchecked((uint)Environment.TickCount - l.dwTime);
+        }
+
+        public static bool IsSteamWindow(IntPtr h)
+        {
+            if (h == IntPtr.Zero) return false;
+            int pid; GetWindowThreadProcessId(h, out pid);
+            return IsSteamProcess(pid);
+        }
 
         [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
         [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
@@ -144,6 +161,7 @@ namespace SteamSwitcher
         public AutomationElement User, Pass, AddAccount, SignIn;
         static readonly string[] SignInNames = { "se connecter", "connexion", "sign in", "log in", "login" };
         public bool Error, Guard;
+        public int Count;
         static readonly string[] ErrorWords = { "vérifier votre nom de compte", "check your account name", "mot de passe incorrect", "incorrect password", "trop de tentatives", "too many" };
         static readonly string[] GuardWords = { "steam guard", "code envoyé", "code sent", "saisissez le code", "enter the code", "approuver", "approve" };
 
@@ -155,23 +173,31 @@ namespace SteamSwitcher
             try
             {
                 AutomationElement root = AutomationElement.FromHandle(h);
-                AutomationElementCollection all = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+                // Toutes les propriétés utiles lues en une seule fois (bien plus rapide qu'une lecture par élément)
+                var cr = new CacheRequest();
+                cr.Add(AutomationElement.ControlTypeProperty);
+                cr.Add(AutomationElement.NameProperty);
+                cr.Add(AutomationElement.IsPasswordProperty);
+                cr.Add(AutomationElement.BoundingRectangleProperty);
+                AutomationElementCollection all;
+                using (cr.Activate()) all = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+                ls.Count = all.Count;
                 var before = new List<AutomationElement>();
                 foreach (AutomationElement e in all)
                 {
-                    ControlType ct = e.Current.ControlType;
+                    ControlType ct = e.Cached.ControlType;
                     if (ct == ControlType.Edit)
                     {
-                        if (e.Current.IsPassword)
+                        if (e.Cached.IsPassword)
                         {
                             if (ls.Pass != null) continue;
                             ls.Pass = e;
                             // Champ identifiant = dernier champ avant le mot de passe qui a le même gabarit que lui
                             // (Chromium expose aussi des petits nœuds « Edit » pour les libellés).
-                            System.Windows.Rect p = e.Current.BoundingRectangle;
+                            System.Windows.Rect p = e.Cached.BoundingRectangle;
                             for (int i = before.Count - 1; i >= 0 && ls.User == null; i--)
                             {
-                                System.Windows.Rect r = before[i].Current.BoundingRectangle;
+                                System.Windows.Rect r = before[i].Cached.BoundingRectangle;
                                 if (!r.IsEmpty && Math.Abs(r.Height - p.Height) < 6 && Math.Abs(r.Width - p.Width) < 12 && r.Bottom <= p.Top + 2) ls.User = before[i];
                             }
                         }
@@ -179,7 +205,7 @@ namespace SteamSwitcher
                     }
                     else
                     {
-                        string name = (e.Current.Name ?? "").Trim().ToLowerInvariant();
+                        string name = (e.Cached.Name ?? "").Trim().ToLowerInvariant();
                         if (ls.AddAccount == null) foreach (string a in AddNames) if (name == a) ls.AddAccount = e;
                         if (ls.Pass != null && ls.SignIn == null && ct == ControlType.Button)
                             foreach (string a in SignInNames) if (name == a) ls.SignIn = e;
@@ -344,6 +370,82 @@ namespace SteamSwitcher
         }
     }
 
+    // Empêche Steam de passer devant pendant la connexion d'un compte mémorisé : si une fenêtre de Steam
+    // prend le premier plan sans que tu aies cliqué dessus, elle est réduite et ta fenêtre revient devant.
+    // Si tu cliques toi-même sur Steam, on le laisse.
+    // Après la connexion (Reduire), la grande fenêtre de Steam est réduite dans la barre des tâches.
+    class FocusGuard
+    {
+        public volatile bool Stop;
+        public volatile bool Paused;     // Steam doit pouvoir passer devant (écran de connexion, saisie, « + »)
+        public volatile bool Reduire;    // connecté : réduire la fenêtre principale de Steam dès qu'elle s'ouvre
+        readonly IntPtr userWindow;
+
+        public FocusGuard(IntPtr userWindow) { this.userWindow = userWindow; }
+
+        static bool SourisDessus(IntPtr h)
+        {
+            Win.POINT c; Win.RECT r;
+            return Win.GetCursorPos(out c) && Win.GetWindowRect(h, out r)
+                && c.X >= r.Left && c.X < r.Right && c.Y >= r.Top && c.Y < r.Bottom;
+        }
+
+        // Grandes fenêtres de Steam ouvertes (pas réduites)
+        static List<IntPtr> Ouvertes()
+        {
+            var l = new List<IntPtr>();
+            foreach (IntPtr h in Win.SteamWindows())
+            {
+                Win.RECT r;
+                if (Win.IsIconic(h) || !Win.GetWindowRect(h, out r)) continue;
+                if (r.Right - r.Left > 400 && r.Bottom - r.Top > 300) l.Add(h);
+            }
+            return l;
+        }
+
+        public void Start(int maxSeconds)
+        {
+            var t = new Thread(delegate()
+            {
+                var sw = Stopwatch.StartNew();
+                IntPtr last = Win.GetForegroundWindow();
+                var reduites = new HashSet<IntPtr>();
+                while (!Stop && sw.Elapsed.TotalSeconds < maxSeconds)
+                {
+                    Thread.Sleep(150);
+                    if (Reduire)
+                    {
+                        // Une fois par fenêtre : si tu la rouvres ensuite, on n'y touche plus.
+                        foreach (IntPtr h in Ouvertes())
+                        {
+                            if (reduites.Contains(h)) continue;
+                            reduites.Add(h);
+                            bool devant = Win.GetForegroundWindow() == h;
+                            if (devant && Win.IdleMs() < 600 && SourisDessus(h)) continue;   // c'est toi qui l'as ouverte
+                            Win.ShowWindow(h, devant ? 6 : 7);   // réduite dans la barre des tâches, sans prendre le focus
+                            App.Log("Fenêtre de Steam réduite dans la barre des tâches.");
+                        }
+                    }
+                    IntPtr f = Win.GetForegroundWindow();
+                    if (f == last) continue;
+                    IntPtr before = last;
+                    last = f;
+                    if (Paused || !Win.IsSteamWindow(f) || Win.IsSteamWindow(before)) continue;
+                    // Clic juste avant (moins de 0,6 s) avec la souris sur Steam : c'est toi qui l'as ouvert.
+                    // (Si tu tapais ailleurs, la souris n'est pas sur Steam : c'est Steam qui s'impose.)
+                    if (Win.IdleMs() < 600 && SourisDessus(f)) continue;
+                    Win.ShowWindow(f, 6);   // SW_MINIMIZE : Windows remet devant la fenêtre d'avant
+                    Thread.Sleep(100);
+                    if (Win.GetForegroundWindow() != before && before != IntPtr.Zero) Win.SetForegroundWindow(before);
+                    last = Win.GetForegroundWindow();
+                    App.Log("Steam voulait passer devant : réduit.");
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+    }
+
     // Changement de compte complet, sur un fil à part.
     class SwitchJob
     {
@@ -351,10 +453,25 @@ namespace SteamSwitcher
         readonly Account target;
         readonly LoginHelperForm ui;
         public volatile bool Cancel;
+        FocusGuard guard;
+        static FocusGuard activeGuard;
+        static readonly object runLock = new object();
+        bool Stale(string where)
+        {
+            if (!Cancel && Current) return false;
+            App.Log("Changement vers " + target.Login + " abandonné (" + where + ") : un autre a été lancé.");
+            return true;
+        }
+
+        // Numéro du dernier changement lancé : un ancien changement ne doit plus rien faire à Steam.
+        static int lastJob;
+        readonly int myJob;
+        bool Current { get { return myJob == lastJob; } }
 
         public SwitchJob(App app, Account target, LoginHelperForm ui)
         {
             this.app = app; this.target = target; this.ui = ui;
+            myJob = Interlocked.Increment(ref lastJob);
         }
 
         public void Start()
@@ -369,7 +486,18 @@ namespace SteamSwitcher
             try
             {
                 App.Log("Changement vers " + target.Login);
+                // Steam ne doit pas passer devant ce que tu fais pendant la connexion
+                // (Désactivé à la demande : Steam passe devant normalement, rien n'est réduit.)
+                // Le changement précédent ne doit plus toucher aux fenêtres de Steam
+                FocusGuard old = Interlocked.Exchange(ref activeGuard, null);
+                if (old != null) old.Stop = true;
+                // Si un changement précédent est encore en train de fermer / relancer Steam, on attend qu'il s'arrête.
+                Monitor.Enter(runLock);
+                bool remembered;
+                try {
+                if (Stale("au départ")) return;
                 Steam.Shutdown(ui.Status);
+                if (Stale("après la fermeture de Steam")) return;
                 if (Steam.Running()) { ui.Fail("Steam n'a pas pu être fermé."); return; }
 
                 ui.Status("Retrait des comptes jetables de Steam…");
@@ -379,10 +507,25 @@ namespace SteamSwitcher
                 List<string> removed = Steam.Forget(disp, app.PrincipalLogins(), Steam.NewBackupDir());
                 if (removed.Count > 0) App.Log("Retirés de Steam : " + string.Join(", ", removed.ToArray()));
 
-                bool remembered = Steam.ReadRemembered().Exists(r => string.Equals(r.Login, target.Login, StringComparison.OrdinalIgnoreCase));
+                List<Remembered> mem = Steam.ReadRemembered();
+                Remembered me = mem.Find(r => string.Equals(r.Login, target.Login, StringComparison.OrdinalIgnoreCase));
+                remembered = me != null;
+                string sid = !string.IsNullOrEmpty(target.SteamId) ? target.SteamId : me != null ? me.SteamId : null;
+                try
+                {
+                    if (target.Offline)
+                        // Hors ligne dès le démarrage de Steam (réglage du compte), puis confirmé après la connexion.
+                        App.Log("Hors ligne au démarrage : " + (sid != null && Steam.SetStartupStatus(sid, 0, Steam.NewBackupDir(), -1) ? "réglé" : "pas encore possible (compte jamais connecté ici)"));
+                    else if (sid != null && Steam.SetStartupStatus(sid, 1, Steam.NewBackupDir(), 0))
+                        // Case décochée mais compte resté « hors ligne » : on le remet en ligne.
+                        App.Log("Compte remis en ligne au démarrage (il était resté hors ligne).");
+                }
+                catch (Exception ex) { App.Log("Statut au démarrage : " + ex.Message); }
                 Steam.SetAutoLogin(target.Login);
+                if (Stale("avant le lancement de Steam")) return;
                 ui.Status(remembered ? "Lancement de Steam (connexion automatique)…" : "Lancement de Steam…");
                 Steam.Start();
+                } finally { Monitor.Exit(runLock); }
                 Wait(remembered);
             }
             catch (Exception ex)
@@ -390,19 +533,34 @@ namespace SteamSwitcher
                 App.Log("Erreur changement : " + ex);
                 ui.Fail(ex.Message);
             }
+            finally
+            {
+                // La fenêtre principale de Steam peut encore s'ouvrir juste après la connexion
+                FocusGuard g = guard;
+                if (g != null) new Thread(delegate() { Thread.Sleep(20000); g.Stop = true; }) { IsBackground = true }.Start();
+            }
         }
 
-        // Statut « invisible » (hors ligne pour les amis) par le lien de Steam. Envoyé 2 fois :
+        // Statut « Hors ligne » (déconnecté du chat et des amis) par le lien de Steam. Envoyé 2 fois :
         // juste après la connexion, la liste d'amis n'est pas toujours prête.
-        static void Invisible()
+        void Offline(int account)
         {
-            foreach (int wait in new[] { 6000, 20000 })
+            foreach (int wait in new[] { 4000, 15000 })
             {
                 Thread.Sleep(wait);
-                if (!Steam.Running()) return;
-                try { Process.Start("steam://friends/status/invisible"); App.Log("Statut : invisible demandé."); }
-                catch (Exception ex) { App.Log("Statut invisible : " + ex.Message); }
+                // Seulement si c'est toujours ce compte-là qui est connecté (pas un compte choisi entre-temps)
+                if (!Current || !Steam.Running() || Steam.ActiveUser() != account) { App.Log("Statut hors ligne : annulé (autre compte ou Steam fermé)."); return; }
+                try { Process.Start("steam://friends/status/offline"); App.Log("Statut : hors ligne demandé."); }
+                catch (Exception ex) { App.Log("Statut hors ligne : " + ex.Message); }
             }
+        }
+
+        bool FillKeyboard(LoginScreen ls, IntPtr h)
+        {
+            bool was = guard != null && guard.Paused;
+            if (guard != null) guard.Paused = true;
+            try { return ls.Fill(h, target.Login, target.Password); }
+            finally { if (guard != null) guard.Paused = was; }
         }
 
         void Wait(bool remembered)
@@ -411,25 +569,30 @@ namespace SteamSwitcher
             bool typed = false, sawField = false, manual = false, errorShown = false, guardShown = false;
             int checks = 0;
             DateTime lastAdd = DateTime.MinValue;
-            while (!Cancel && sw.Elapsed.TotalMinutes < 15)
+            bool seenAdd = false;
+            var seen = new Dictionary<IntPtr, int>();
+            while (!Cancel && Current && sw.Elapsed.TotalMinutes < 15)
             {
-                Thread.Sleep(700);
+                // Tant que l'écran de connexion n'est pas rempli, on regarde Steam souvent (0,1 s)
+                Thread.Sleep(typed ? 250 : 100);
                 int au = Steam.ActiveUser();
                 if (au != 0 && Steam.Running())
                 {
+                    App.Log(string.Format("Connecté ({0}) après {1:0.0} s", target.Login, sw.Elapsed.TotalSeconds));
                     ui.Success(Steam.SteamId64(au));
-                    if (target.Offline) Invisible();
+                    if (guard != null) { guard.Paused = false; guard.Reduire = true; }
+                    if (target.Offline) Offline(au);
                     return;
                 }
                 if (sw.Elapsed.TotalSeconds > 90 && !Steam.Running()) { ui.Fail("Steam s'est fermé."); return; }
                 if (typed)
                 {
-                    if (++checks % 4 != 0) continue;
+                    if (++checks % 5 != 0) continue;
                     foreach (IntPtr h in Win.SteamWindows())
                     {
                         LoginScreen s = LoginScreen.Inspect(h);
                         if (s.Error && !errorShown) { errorShown = true; ui.Manual("Steam refuse l'identifiant ou le mot de passe. Vérifie-les (clic droit sur la tuile → Modifier) ou tape-les dans Steam."); }
-                        else if (s.Guard && !guardShown) { guardShown = true; ui.Guard(); }
+                        else if (s.Guard && !guardShown) { guardShown = true; ui.Guard(); if (guard != null) guard.Stop = true; }
                     }
                     continue;
                 }
@@ -437,23 +600,49 @@ namespace SteamSwitcher
                 foreach (IntPtr h in Win.SteamWindows())
                 {
                     LoginScreen ls = LoginScreen.Inspect(h);
+                    int before;
+                    // Diagnostic : chaque nouvelle fenêtre de Steam, et le moment où son contenu devient lisible
+                    if (!seen.TryGetValue(h, out before) || (before < 15 && ls.Count >= 15))
+                    {
+                        Win.RECT wr; Win.GetWindowRect(h, out wr);
+                        App.Log(string.Format("Minutage : fenêtre « {0} » {1}x{2}, {3} éléments, après {4:0.0} s", Win.Text(h), wr.Right - wr.Left, wr.Bottom - wr.Top, ls.Count, sw.Elapsed.TotalSeconds));
+                    }
+                    seen[h] = ls.Count;
+                    if (ls.AddAccount != null && !seenAdd) { seenAdd = true; App.Log(string.Format("Minutage : bouton « + » vu après {0:0.0} s", sw.Elapsed.TotalSeconds)); }
+                    // Steam demande une connexion (écran de connexion ou bouton « + ») : il doit pouvoir passer devant.
+                    if ((ls.Pass != null || ls.AddAccount != null) && guard != null) guard.Paused = true;
                     if (ls.Pass != null)
                     {
                         sawField = true;
                         typed = true;
+                        App.Log(string.Format("Minutage : champs de connexion vus après {0:0.0} s", sw.Elapsed.TotalSeconds));
                         if (!app.Data.AutoType || string.IsNullOrEmpty(target.Password))
                         {
                             ui.Manual("Steam demande le mot de passe : utilise les boutons Copier ci-dessous.");
                             break;
                         }
                         ui.Status("Saisie de l'identifiant et du mot de passe…");
-                        Thread.Sleep(600);
-                        if (ls.FillSilent(target.Login, target.Password))
+                        Thread.Sleep(250);
+                        bool silent = ls.FillSilent(target.Login, target.Password);
+                        if (!silent)
+                        {
+                            // Le champ vient d'apparaître et n'est pas toujours prêt : un 2e essai après une demi-seconde
+                            Thread.Sleep(500);
+                            LoginScreen again = LoginScreen.Inspect(h);
+                            if (again.Pass != null) { ls = again; silent = ls.FillSilent(target.Login, target.Password); }
+                        }
+                        if (silent)
                         {
                             App.Log("Saisie discrète OK pour " + target.Login);
                             ui.Status("Identifiants envoyés (tu peux faire autre chose). Si Steam demande un code Steam Guard, entre-le dans Steam.");
                         }
-                        else if (ls.Fill(h, target.Login, target.Password))
+                        else if (Win.GetForegroundWindow() != h && Win.IdleMs() < 3000)
+                        {
+                            // Tu es en train de faire autre chose : pas de frappe au clavier (elle irait chez toi).
+                            App.Log("Saisie discrète impossible et utilisateur actif : pas de frappe clavier.");
+                            ui.Manual("Steam attend l'identifiant et le mot de passe : ouvre Steam et utilise les boutons Copier ci-dessous.");
+                        }
+                        else if (FillKeyboard(ls, h))
                         {
                             App.Log("Saisie auto OK pour " + target.Login);
                             ui.Status("Identifiants envoyés. Si Steam demande un code Steam Guard, entre-le dans Steam.");
@@ -465,7 +654,7 @@ namespace SteamSwitcher
                         }
                         break;
                     }
-                    if (ls.AddAccount != null && (DateTime.Now - lastAdd).TotalSeconds > 8)
+                    if (ls.AddAccount != null && (DateTime.Now - lastAdd).TotalSeconds > 2)
                     {
                         lastAdd = DateTime.Now;
                         ui.Status("Ouverture de « Ajouter un compte » dans Steam…");
@@ -480,7 +669,7 @@ namespace SteamSwitcher
                     ui.Manual("Je ne trouve pas les champs de Steam : connecte-toi avec les boutons Copier ci-dessous.");
                 }
             }
-            if (!Cancel) ui.Fail("Pas de connexion détectée.");
+            if (!Cancel && Current) ui.Fail("Pas de connexion détectée.");
         }
     }
 }

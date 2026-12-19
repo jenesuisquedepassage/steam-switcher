@@ -25,7 +25,7 @@ namespace SteamSwitcher
         // Glyphes de la police d'icônes de Windows (Segoe Fluent Icons / MDL2 Assets).
         public const string GLibrary = "\uE8F1", GAdd = "\uE710", GSave = "\uE74E", GSettings = "\uE713", GSearch = "\uE721",
             GPeople = "\uE716", GMore = "\uE712", GPlay = "\uE768", GHistory = "\uE81C", GAddFriend = "\uE8FA", GDown = "\uE70D",
-            GCloud = "\uE753", GBack = "\uE72B", GForward = "\uE72A";
+            GCloud = "\uE753", GBack = "\uE72B", GForward = "\uE72A", GDownload = "\uE896";
 
         static string iconFamily;
         static readonly Dictionary<string, Font> fonts = new Dictionary<string, Font>();
@@ -725,9 +725,10 @@ namespace SteamSwitcher
     {
         public string TextLeft = "", TextMid = "";
         public Color Dot = Color.Gray;
-        public event Action SaveClicked;
-        Rectangle saveRect;
-        bool saveHover;
+        public event Action SaveClicked, UpdateClicked;
+        public string NewVersion;   // non nul = une version plus récente existe
+        Rectangle saveRect, updRect;
+        bool saveHover, updHover;
 
         public StatusStrip2()
         {
@@ -738,12 +739,17 @@ namespace SteamSwitcher
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            bool h = saveRect.Contains(e.Location);
-            if (h != saveHover) { saveHover = h; Cursor = h ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            bool h = saveRect.Contains(e.Location), u = NewVersion != null && updRect.Contains(e.Location);
+            if (h != saveHover || u != updHover) { saveHover = h; updHover = u; Cursor = h || u ? Cursors.Hand : Cursors.Default; Invalidate(); }
             base.OnMouseMove(e);
         }
-        protected override void OnMouseLeave(EventArgs e) { saveHover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnMouseClick(MouseEventArgs e) { if (saveRect.Contains(e.Location) && SaveClicked != null) SaveClicked(); base.OnMouseClick(e); }
+        protected override void OnMouseLeave(EventArgs e) { saveHover = false; updHover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            if (saveRect.Contains(e.Location) && SaveClicked != null) SaveClicked();
+            else if (NewVersion != null && updRect.Contains(e.Location) && UpdateClicked != null) UpdateClicked();
+            base.OnMouseClick(e);
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -764,10 +770,29 @@ namespace SteamSwitcher
             }
             Epic.Icon(g, Epic.GSave, 9f, new Rectangle(saveRect.X + Ui.S(10), saveRect.Y, Ui.S(18), saveRect.Height), Epic.Gold);
             TextRenderer.DrawText(g, st, Epic.F(9f, false), new Point(saveRect.X + Ui.S(32), saveRect.Y + (saveRect.Height - ss.Height) / 2), Epic.Gold, TextFormatFlags.NoPadding);
+            // Numéro de version, et à côté la pastille « nouvelle version » s'il y en a une
+            Font vf = Epic.F(8.5f, false);
+            string vt = "v" + App.Version;
+            Size vs = TextRenderer.MeasureText(vt, vf, Size.Empty, TextFormatFlags.NoPadding);
+            int vx = saveRect.X - Ui.S(14) - vs.Width;
+            TextRenderer.DrawText(g, vt, vf, new Point(vx, (Height - vs.Height) / 2), Epic.Dim, TextFormatFlags.NoPadding);
+            int rightEdge = vx - Ui.S(10);
+            if (NewVersion != null)
+            {
+                string ut = "Nouvelle version " + NewVersion;
+                Font uf = Epic.F(8.5f, true);
+                Size us = TextRenderer.MeasureText(ut, uf, Size.Empty, TextFormatFlags.NoPadding);
+                updRect = new Rectangle(rightEdge - us.Width - Ui.S(34), (Height - Ui.S(26)) / 2, us.Width + Ui.S(34), Ui.S(26));
+                using (GraphicsPath p = Ui.Round(updRect, Ui.S(13)))
+                using (var b = new SolidBrush(updHover ? ControlPaint.Light(Epic.Green, 0.3f) : Epic.Green)) g.FillPath(b, p);
+                Epic.Icon(g, Epic.GDownload, 8.5f, new Rectangle(updRect.X + Ui.S(8), updRect.Y, Ui.S(16), updRect.Height), Color.FromArgb(16, 30, 12));
+                TextRenderer.DrawText(g, ut, uf, new Point(updRect.X + Ui.S(26), updRect.Y + (updRect.Height - us.Height) / 2), Color.FromArgb(16, 30, 12), TextFormatFlags.NoPadding);
+                rightEdge = updRect.X - Ui.S(10);
+            }
             // Gauche et milieu
             int third = Width / 3;
             TextRenderer.DrawText(g, TextLeft, f, new Rectangle(Ui.S(44), 0, third - Ui.S(30), Height), Epic.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-            int midW = saveRect.X - third - Ui.S(10);
+            int midW = rightEdge - third;
             if (midW > Ui.S(120))
             {
                 Size ms = TextRenderer.MeasureText(TextMid, f, Size.Empty, TextFormatFlags.NoPadding);

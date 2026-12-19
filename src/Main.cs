@@ -167,6 +167,12 @@ namespace SteamSwitcher
 
             status = new StatusStrip2();
             status.SaveClicked += delegate { Export(); };
+            status.UpdateClicked += delegate { try { System.Diagnostics.Process.Start(Updates.ReleasesUrl); } catch { } };
+            // Nouvelle version sur GitHub ? (vérifié au lancement, puis toutes les 6 h)
+            Updates.Check(this, delegate(string v) { status.NewVersion = v; status.Invalidate(); });
+            var upd = new System.Windows.Forms.Timer(); upd.Interval = 6 * 60 * 60 * 1000;
+            upd.Tick += delegate { Updates.Check(this, delegate(string v) { status.NewVersion = v; status.Invalidate(); }); };
+            upd.Start();
             header = new SteamHeader();
             header.Nav += OnNav;
 

@@ -64,6 +64,7 @@ namespace SteamSwitcher
         public static readonly string Dir = Forced ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), @"SteamSwitcher\Ne pas supprimer");
         public static readonly string LocalDir = Forced ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SteamSwitcher");
         public const string VaultName = "coffre-steamswitcher.ssv";
+        public const string Version = "1.2.0";   // à changer à chaque nouvelle version (comparé aux Releases GitHub)
         public static readonly string VaultPath = Path.Combine(Dir, VaultName);
         public static readonly string BakPath = Path.Combine(LocalDir, VaultName + ".bak");
         public static readonly string DpapiPath = Path.Combine(LocalDir, "cle-auto.dpapi");
